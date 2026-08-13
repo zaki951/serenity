@@ -37,10 +37,35 @@ ErrorOr<size_t> RandomDevice::read(OpenFileDescription&, u64, UserOrKernelBuffer
     });
 }
 
-ErrorOr<size_t> RandomDevice::write(OpenFileDescription&, u64, UserOrKernelBuffer const&, size_t size)
+ErrorOr<size_t> RandomDevice::write(OpenFileDescription&, u64, UserOrKernelBuffer const& buffer, size_t size)
 {
-    // FIXME: Use input for entropy? I guess that could be a neat feature?
-    return size;
+    return TRY(write_pool(buffer, size));
 }
 
+ErrorOr<size_t> RandomDevice::write_pool(UserOrKernelBuffer const& buffer, size_t size)
+{
+    return buffer.read_buffered<256>(size, [&](ReadonlyBytes bytes) {
+        size_t i = 0;
+        while (i + sizeof(u32) <= bytes.size()) {
+            u32 word;
+            memcpy(&word, bytes.data() + i, sizeof(u32));
+            add_entropy_word(word);
+            i += sizeof(u32);
+        }
+        if (bytes.size() - i > 0) {
+            u32 word = 0;
+            memcpy(&word, bytes.data() + i, bytes.size() - i);
+            add_entropy_word(word);
+        }
+        return bytes.size();
+    });
+}
+
+void RandomDevice::add_entropy_word(u32 word)
+{
+#if ARCH(X86_64)
+    word ^= Kernel::read_rdrand();
+#endif
+    m_entropy_source.add_random_event(word);
+}
 }
